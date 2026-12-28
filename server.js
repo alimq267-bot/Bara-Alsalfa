@@ -1,6 +1,6 @@
 const express=require('express'),app=express(),server=require('http').createServer(app),io=require('socket.io')(server,{maxHttpBufferSize:8192,allowRequest:(req,done)=>{const origin=req.headers.origin;try{done(null,!origin||new URL(origin).host===req.headers.host)}catch{done(null,false)}}}),QR=require('qrcode');const crypto=require('crypto');
 app.disable('x-powered-by');
-app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});if(process.env.RENDER)res.set('Strict-Transport-Security','max-age=31536000');next()});
+app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});if(process.env.RENDER)res.set('Strict-Transport-Security','max-age=31536000');next()});
 const limits=new Map();
 function limited(key,max,window=60000){const now=Date.now();let x=limits.get(key);if(!x||x.until<=now){if(limits.size>=20000)return true;x={n:0,until:now+window};limits.set(key,x)}return ++x.n>max}
 setInterval(()=>{for(const [k,v] of limits)if(v.until<=Date.now())limits.delete(k)},60000).unref();
@@ -16,18 +16,193 @@ function resetRound(r){
  for(const key of ['timer','category','word','hard','seconds','questions','pairs','deadline','index','result','guessOptions','scoreBeforeRound'])delete r[key];
  r.out=[];r.votes=Object.create(null);r.guessed=[];r.phase='lobby';
 }
-function send(r){for(const p of r.players){io.to(p.id).emit('state',{code:r.code,host:p.id===r.host,players:r.players.map(x=>({id:x.id,name:x.name,avatar:x.avatar,score:x.score})),me:p.id,phase:r.phase,category:r.hard&&r.out?.includes(p.id)&&r.phase!=='result'?'سرية':r.category,word:r.phase==='result'||(r.phase!=='lobby'&&!r.out?.includes(p.id))?r.word:null,out:r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],deadline:r.deadline,index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],result:r.result?{...r.result,guesses:r.phase==='result'?r.result.guesses:undefined}:null,guessOptions:r.phase==='guess'&&r.out.includes(p.id)?r.guessOptions:undefined,guessed:r.guessed?.includes(p.id),categories:Object.keys(words)});}}function advance(r){clearTimeout(r.timer);if(++r.index>=r.questions.length){r.phase='vote';r.deadline=null;send(r);return;}r.deadline=Date.now()+r.seconds*1000;send(r);}function reveal(r){if(r.phase!=='guess')return;for(const g of r.result.guesses){const p=r.players.find(p=>p.id===g.id);if(p)p.score+=g.points}r.phase='result'}function finish(r){r.phase='guess';r.guessed=[];const pool=words[r.category].split('،').filter(w=>w!==r.word);r.guessOptions=[r.word];while(r.guessOptions.length<10&&pool.length)r.guessOptions.push(pool.splice(randomIndex(pool.length),1)[0]);for(let i=r.guessOptions.length-1;i>0;i--){const j=randomIndex(i+1);[r.guessOptions[i],r.guessOptions[j]]=[r.guessOptions[j],r.guessOptions[i]];}let counts={};Object.values(r.votes).forEach(id=>counts[id]=(counts[id]||0)+1);let max=Math.max(0,...Object.values(counts)),top=Object.keys(counts).filter(id=>counts[id]===max);for(const p of r.players){if(!r.out.includes(p.id)&&r.out.includes(r.votes[p.id]))p.score++;if(r.out.includes(p.id)&&!top.includes(p.id))p.score+=2;}r.result={outs:r.players.filter(p=>r.out.includes(p.id)).map(p=>p.name),counts,top,guesses:[]};r.timer=setTimeout(()=>{reveal(r);send(r)},30000);send(r);}io.on('connection',s=>{let r;const addr=ip(s.request);if(limited('connect:'+addr,100)){s.disconnect(true);return;}s.use(([event],next)=>{if(limited('event:'+s.id,180)){return next(new Error('Too many requests'))}next()});s.on('error',()=>{});s.on('join',(payload,cb)=>{if(typeof cb!=='function')return;if(limited('join:'+addr,30))return cb('محاولات كثيرة، حاول بعد دقيقة');if(!payload||typeof payload!=='object'||Array.isArray(payload))return cb('طلب غير صالح');let {name,code,avatar,create}=payload;if(typeof name!=='string'||(code!==undefined&&typeof code!=='string'))return cb('طلب غير صالح');name=cleanName(name);if(!name)return cb('اكتب اسمك');if(r)return cb('أنت داخل غرفة');code=String(code||'').trim().toUpperCase();if(code&&!/^[A-Z0-9]{3,12}$/.test(code))return cb('الكود لازم يكون من 3 إلى 12 حرف إنجليزي أو رقم');if(create===true||(create===undefined&&!code)){if(rooms.size>=500||limited('create:'+addr,10))return cb('عدد الغرف كبير، حاول لاحقاً');if(code&&rooms.has(code))return cb('الكود محجوز، اختار كود ثاني');if(!code){do{code=crypto.randomBytes(4).toString('hex').toUpperCase()}while(rooms.has(code)||code.length<3);}r={code,host:s.id,players:[],phase:'lobby'};rooms.set(code,r);}else{if(!code)return cb('اكتب كود الغرفة');r=rooms.get(code);if(!r||r.phase!=='lobby'||r.players.length>=20){r=null;return cb('الغرفة غير متاحة');}}r.players.push({id:s.id,name,avatar:["bot0","bot1","bot2","bot3","bot4","bot5","bot6","bot7","bot8","bot9","bot10","bot11"].includes(avatar)?avatar:"bot0",score:0});cb(null);send(r);});s.on('rename',(value,cb)=>{
- if(typeof cb!=='function')return;
- if(!r||!['lobby','result'].includes(r.phase))return cb('تقدر تغير اسمك قبل بداية الجولة فقط');
- if(limited('rename:'+s.id,20))return cb('محاولات كثيرة، حاول بعد دقيقة');
- const name=cleanName(value),player=r.players.find(p=>p.id===s.id);
- if(!player||!name)return cb('اكتب اسم صحيح');
- player.name=name;cb(null);send(r);
+// Room sessions survive temporary network interruptions. Tokens are never sent in room state.
+const RECONNECT_MS=10*60*1000;
+const newToken=()=>crypto.randomBytes(32).toString('hex');
+const activePhases=['question','vote','guess'];
+function send(r){
+ for(const p of r.players){
+  if(!p.socketId)continue;
+  io.to(p.socketId).emit('state',{
+   code:r.code,host:p.id===r.host,
+   players:r.players.map(x=>({id:x.id,name:x.name,avatar:x.avatar,score:x.score,online:!!x.socketId})),
+   me:p.id,phase:r.phase,category:r.hard&&r.out?.includes(p.id)&&r.phase!=='result'?'سرية':r.category,
+   word:r.phase==='result'||(r.phase!=='lobby'&&!r.out?.includes(p.id))?r.word:null,
+   out:!!r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],
+   deadline:r.deadline,index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
+   voteCount:Object.keys(r.votes||{}).length,
+   result:r.result?{...r.result,guesses:r.phase==='result'?r.result.guesses:undefined}:null,
+   guessOptions:r.phase==='guess'&&r.out.includes(p.id)?r.guessOptions:undefined,
+   guessed:!!r.guessed?.includes(p.id),categories:Object.keys(words)
+  });
+ }
+}
+function beginVote(r){
+ if(r.phase!=='question')return;
+ clearTimeout(r.timer);r.timer=undefined;r.phase='vote';r.deadline=null;send(r);
+}
+function advance(r){
+ clearTimeout(r.timer);
+ if(++r.index>=r.questions.length){beginVote(r);return;}
+ r.deadline=Date.now()+r.seconds*1000;send(r);
+}
+function reveal(r){
+ if(r.phase!=='guess')return;
+ clearTimeout(r.timer);r.timer=undefined;
+ for(const g of r.result.guesses){const p=r.players.find(p=>p.id===g.id);if(p)p.score+=g.points;}
+ r.phase='result';
+}
+function finish(r){
+ if(r.phase!=='vote')return;
+ r.phase='guess';r.guessed=[];
+ const pool=[...new Set(words[r.category].split('،'))].filter(w=>w!==r.word);
+ r.guessOptions=[r.word];
+ while(r.guessOptions.length<10&&pool.length)r.guessOptions.push(pool.splice(randomIndex(pool.length),1)[0]);
+ for(let i=r.guessOptions.length-1;i>0;i--){const j=randomIndex(i+1);[r.guessOptions[i],r.guessOptions[j]]=[r.guessOptions[j],r.guessOptions[i]];}
+ let counts=Object.create(null);
+ Object.values(r.votes).forEach(id=>counts[id]=(counts[id]||0)+1);
+ const max=Math.max(0,...Object.values(counts)),top=Object.keys(counts).filter(id=>counts[id]===max);
+ for(const p of r.players){
+  if(!r.out.includes(p.id)&&r.out.includes(r.votes[p.id]))p.score++;
+  if(r.out.includes(p.id)&&!top.includes(p.id))p.score+=2;
+ }
+ r.result={outs:r.players.filter(p=>r.out.includes(p.id)).map(p=>p.name),counts,top,guesses:[]};
+ r.timer=setTimeout(()=>{reveal(r);send(r)},30000);send(r);
+}
+function removePlayer(r,p){
+ clearTimeout(p.disconnectTimer);
+ r.players=r.players.filter(x=>x!==p);
+ if(!r.players.length){clearTimeout(r.timer);rooms.delete(r.code);return;}
+ if(r.host===p.id)r.host=(r.players.find(x=>x.socketId)||r.players[0]).id;
+ if(activePhases.includes(r.phase)&&(r.players.length<3||!r.players.some(x=>r.out.includes(x.id)))){
+  resetRound(r);
+  for(const x of r.players)if(x.socketId)io.to(x.socketId).emit('notice','رجعنا اللوبي لأن لاعب طلع نهائياً من الجولة. نقاط الجولات السابقة محفوظة.');
+  send(r);return;
+ }
+ if(r.phase==='vote'){
+  delete r.votes[p.id];
+  for(const id of Object.keys(r.votes))if(r.votes[id]===p.id)delete r.votes[id];
+  if(r.players.every(x=>r.votes[x.id])){finish(r);return;}
+ }
+ if(r.phase==='guess'&&r.players.filter(x=>r.out.includes(x.id)).every(x=>r.guessed.includes(x.id)))reveal(r);
+ send(r);
+}
+io.on('connection',s=>{
+ let r,player;
+ const addr=ip(s.request);
+ const current=()=>!!(r&&player&&player.socketId===s.id&&r.players.includes(player));
+ if(limited('connect:'+addr,100)){s.disconnect(true);return;}
+ s.use(([event],next)=>{
+  if(limited('event:'+s.id,180))return next(new Error('Too many requests'));
+  next();
+ });
+ s.on('error',()=>{});
+ s.on('join',(payload,cb)=>{
+  if(typeof cb!=='function')return;
+  if(limited('join:'+addr,30))return cb('محاولات كثيرة، حاول بعد دقيقة');
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))return cb('طلب غير صالح');
+  let {name,code,avatar,create}=payload;
+  if(typeof name!=='string'||(code!==undefined&&typeof code!=='string'))return cb('طلب غير صالح');
+  name=cleanName(name);
+  if(!name)return cb('اكتب اسمك');
+  if(current())return cb('أنت داخل غرفة');
+  code=String(code||'').trim().toUpperCase();
+  if(code&&!/^[A-Z0-9]{3,12}$/.test(code))return cb('الكود لازم يكون من 3 إلى 12 حرف إنجليزي أو رقم');
+  if(create===true||(create===undefined&&!code)){
+   if(rooms.size>=500||limited('create:'+addr,10))return cb('عدد الغرف كبير، حاول لاحقاً');
+   if(code&&rooms.has(code))return cb('الكود محجوز، اختار كود ثاني');
+   if(!code){do{code=crypto.randomBytes(4).toString('hex').toUpperCase()}while(rooms.has(code)||code.length<3);}
+   r={code,host:null,players:[],phase:'lobby'};rooms.set(code,r);
+  }else{
+   if(!code)return cb('اكتب كود الغرفة');
+   r=rooms.get(code);
+   if(!r||r.phase!=='lobby'||r.players.length>=20){r=null;return cb('الغرفة غير متاحة');}
+  }
+  player={id:crypto.randomBytes(16).toString('hex'),socketId:s.id,token:newToken(),name,avatar:Array.from({length:12},(_,i)=>'bot'+i).includes(avatar)?avatar:'bot0',score:0};
+  r.players.push(player);if(!r.host)r.host=player.id;
+  cb(null,{code:r.code,token:player.token});send(r);
+ });
+ s.on('resume',(payload,cb)=>{
+  if(typeof cb!=='function')return;
+  if(limited('resume:'+addr,60))return cb('محاولات كثيرة، حاول بعد دقيقة',{retry:true});
+  if(!payload||typeof payload.code!=='string'||typeof payload.token!=='string'||! /^[A-Z0-9]{3,12}$/.test(payload.code)||! /^[a-f0-9]{64}$/.test(payload.token))return cb('انتهت جلسة اللعب',{expired:true});
+  const room=rooms.get(payload.code),p=room?.players.find(x=>x.token===payload.token);
+  if(!p)return cb('انتهت جلسة اللعب، ادخل الغرفة مرة ثانية',{expired:true});
+  if(current()&&player!==p)return cb('أنت داخل غرفة ثانية',{expired:true});
+  const previousSocket=p.socketId;
+  clearTimeout(p.disconnectTimer);p.disconnectTimer=undefined;
+  r=room;player=p;p.socketId=s.id;
+  if(previousSocket&&previousSocket!==s.id){
+   const old=io.sockets?.sockets?.get(previousSocket);
+   if(old){old.emit('sessionReplaced');old.disconnect(true);}
+  }
+  cb(null,{code:r.code,token:p.token});send(r);
+ });
+ s.on('rename',(value,cb)=>{
+  if(typeof cb!=='function')return;
+  if(!current()||!['lobby','result'].includes(r.phase))return cb('تقدر تغير اسمك قبل بداية الجولة فقط');
+  if(limited('rename:'+player.id,20))return cb('محاولات كثيرة، حاول بعد دقيقة');
+  const name=cleanName(value);if(!name)return cb('اكتب اسم صحيح');
+  player.name=name;cb(null);send(r);
+ });
+ s.on('cancelRound',cb=>{
+  if(typeof cb!=='function')return;
+  if(!current()||r.host!==player.id||!['question','vote','guess','result'].includes(r.phase))return cb('هالخيار لصاحب الغرفة أثناء الجولة أو بعد النتيجة');
+  if(limited('cancel:'+player.id,12))return cb('محاولات كثيرة، حاول بعد دقيقة');
+  resetRound(r);cb(null);send(r);
+ });
+ s.on('start',o=>{
+  if(!current()||r.host!==player.id||!['lobby','result'].includes(r.phase))return;
+  if(r.players.length<3){s.emit('notice','لازم 3 لاعبين على الأقل');return;}
+  if(!o||typeof o!=='object'||Array.isArray(o)||limited('start:'+player.id,12))return;
+  r.category=typeof o.category==='string'&&Object.hasOwn(words,o.category)?o.category:pick(Object.keys(words));
+  r.word=pick(words[r.category].split('،'));r.hard=!!o.hard;
+  const seconds=Number(typeof o.seconds==='string'||typeof o.seconds==='number'?o.seconds:0);
+  r.seconds=[15,30,60].includes(seconds)?seconds:30;
+  const ids=r.players.map(p=>p.id),pool=[...ids];r.out=[];
+  for(let i=0;i<Math.min((o.out===2||o.out==='2')?2:1,ids.length-2);i++)r.out.push(pool.splice(randomIndex(pool.length),1)[0]);
+  r.scoreBeforeRound=new Map(r.players.map(p=>[p.id,p.score]));
+  r.questions=[];r.pairs=[];r.guessed=[];
+  const cycles=Number(typeof o.cycles==='string'||typeof o.cycles==='number'?o.cycles:0);
+  const total=[10,15,20,25,30].includes(cycles)?cycles:10;
+  for(let j=0;j<total;j++){
+   let i=j%ids.length,k=Math.floor(j/ids.length),b=(i+1+k%(ids.length-1))%ids.length;
+   r.questions.push([r.players[i].name,r.players[b].name]);r.pairs.push([ids[i],ids[b]]);
+  }
+  r.votes=Object.create(null);r.result=null;r.phase='question';r.index=-1;advance(r);
+ });
+ s.on('next',()=>{
+  if(current()&&r.host===player.id&&r.phase==='question'&&!limited('next:'+player.id,60))advance(r);
+ });
+ s.on('startVote',cb=>{
+  if(typeof cb!=='function')return;
+  if(!current()||r.host!==player.id||r.phase!=='question')return cb('هالخيار لصاحب الغرفة أثناء الأسئلة');
+  if(limited('startVote:'+player.id,12))return cb('محاولات كثيرة، حاول بعد دقيقة');
+  cb(null);beginVote(r);
+ });
+ s.on('vote',id=>{
+  if(!current()||r.phase!=='vote'||r.votes[player.id]||id===player.id||!r.players.some(p=>p.id===id))return;
+  r.votes[player.id]=id;
+  if(r.players.every(p=>r.votes[p.id]))finish(r);else send(r);
+ });
+ s.on('guess',g=>{
+  if(!current()||r.phase!=='guess'||!r.out.includes(player.id)||r.guessed.includes(player.id)||!r.guessOptions.includes(g))return;
+  r.guessed.push(player.id);const correct=g===r.word;
+  r.result.guesses.push({id:player.id,name:player.name,choice:g,correct,points:correct?2:0});
+  if(r.players.filter(p=>r.out.includes(p.id)).every(p=>r.guessed.includes(p.id)))reveal(r);
+  send(r);
+ });
+ s.on('leave',cb=>{
+  if(typeof cb!=='function')return;
+  if(!current())return cb('أنت مو داخل غرفة');
+  const room=r,p=player;r=null;player=null;p.socketId=null;removePlayer(room,p);cb(null);
+ });
+ s.on('disconnect',()=>{
+  if(!current())return;
+  const room=r,p=player;p.socketId=null;
+  clearTimeout(p.disconnectTimer);
+  p.disconnectTimer=setTimeout(()=>{if(!p.socketId&&room.players.includes(p))removePlayer(room,p)},RECONNECT_MS);
+  p.disconnectTimer?.unref?.();send(room);
+ });
 });
-s.on('cancelRound',cb=>{
- if(typeof cb!=='function')return;
- if(!r||r.host!==s.id||!['question','vote','guess','result'].includes(r.phase))return cb('هالخيار لصاحب الغرفة أثناء الجولة أو بعد النتيجة');
- if(limited('cancel:'+s.id,12))return cb('محاولات كثيرة، حاول بعد دقيقة');
- resetRound(r);cb(null);send(r);
-});
-s.on('start',o=>{if(!r||r.host!==s.id||!['lobby','result'].includes(r.phase))return;if(r.players.length<3){s.emit('notice','لازم 3 لاعبين على الأقل');return;}if(!o||typeof o!=='object'||Array.isArray(o)||limited('start:'+s.id,12))return;r.category=typeof o.category==='string'&&Object.hasOwn(words,o.category)?o.category:pick(Object.keys(words));r.word=pick(words[r.category].split('،'));r.hard=!!o.hard;r.seconds=[15,30,60].includes(Number(typeof o.seconds==='string'||typeof o.seconds==='number'?o.seconds:0))?Number(typeof o.seconds==='string'||typeof o.seconds==='number'?o.seconds:0):30;let ids=r.players.map(p=>p.id);let pool=[...ids];r.out=[];for(let i=0;i<Math.min((o.out===2||o.out==='2')?2:1,ids.length-2);i++)r.out.push(pool.splice(randomIndex(pool.length),1)[0]);r.scoreBeforeRound=new Map(r.players.map(p=>[p.id,p.score]));r.questions=[];r.pairs=[];let total=[10,15,20,25,30].includes(Number(typeof o.cycles==='string'||typeof o.cycles==='number'?o.cycles:0))?Number(typeof o.cycles==='string'||typeof o.cycles==='number'?o.cycles:0):10;for(let j=0;j<total;j++){let i=j%ids.length,k=Math.floor(j/ids.length);let b=(i+1+k%(ids.length-1))%ids.length;r.questions.push([r.players[i].name,r.players[b].name]);r.pairs.push([ids[i],ids[b]]);}r.votes={};r.result=null;r.phase='question';r.index=-1;advance(r);});s.on('next',()=>{if(r?.host===s.id&&r.phase==='question'&&!limited('next:'+s.id,60))advance(r)});s.on('vote',id=>{if(!r||r.phase!=='vote'||r.votes[s.id]||id===s.id||!r.players.some(p=>p.id===id))return;r.votes[s.id]=id;if(Object.keys(r.votes).length===r.players.length)finish(r);else send(r)});s.on('guess',g=>{if(r?.phase==='guess'&&r.out.includes(s.id)&&!r.guessed?.includes(s.id)&&r.guessOptions.includes(g)){r.guessed=(r.guessed||[]).concat(s.id);const player=r.players.find(p=>p.id===s.id),correct=g===r.word;r.result.guesses.push({id:s.id,name:player.name,choice:g,correct,points:correct?2:0});if(r.guessed.length===r.out.length){clearTimeout(r.timer);reveal(r);}send(r)}});s.on('disconnect',()=>{if(!r)return;r.players=r.players.filter(p=>p.id!==s.id);if(!r.players.length){clearTimeout(r.timer);rooms.delete(r.code);return;}if(r.host===s.id)r.host=r.players[0].id;if(r.phase==='vote'){delete r.votes[s.id];for(const id of Object.keys(r.votes))if(r.votes[id]===s.id)delete r.votes[id];if(r.players.every(p=>r.votes[p.id])){finish(r);return;}}if(r.phase==='guess'&&r.players.filter(p=>r.out.includes(p.id)).every(p=>r.guessed.includes(p.id))){clearTimeout(r.timer);reveal(r);}send(r)});});app.get('/qr',(req,res)=>{if(limited('qr:'+ip(req),60))return res.sendStatus(429);let url=req.query.url;if(typeof url!=='string'||url.length>300)return res.sendStatus(400);try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol)||u.host!==req.headers.host||u.pathname!=='/'||! /^[A-Z0-9]{3,12}$/.test(u.searchParams.get('room')||''))return res.sendStatus(400)}catch{return res.sendStatus(400)};QR.toDataURL(url).then(x=>{res.type('png').send(Buffer.from(x.split(',')[1],'base64'))}).catch(()=>res.sendStatus(400))});server.listen(process.env.PORT||3000,'0.0.0.0');
+app.get('/qr',(req,res)=>{if(limited('qr:'+ip(req),60))return res.sendStatus(429);let url=req.query.url;if(typeof url!=='string'||url.length>300)return res.sendStatus(400);try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol)||u.host!==req.headers.host||u.pathname!=='/'||! /^[A-Z0-9]{3,12}$/.test(u.searchParams.get('room')||''))return res.sendStatus(400)}catch{return res.sendStatus(400)};QR.toDataURL(url).then(x=>{res.type('png').send(Buffer.from(x.split(',')[1],'base64'))}).catch(()=>res.sendStatus(400))});server.listen(process.env.PORT||3000,'0.0.0.0');
