@@ -19,7 +19,8 @@ function resetRound(r){
 // Room sessions survive temporary network interruptions. Tokens are never sent in room state.
 const RECONNECT_MS=10*60*1000;
 const newToken=()=>crypto.randomBytes(32).toString('hex');
-const activePhases=['question','vote','guess'];
+const activePhases=['question','decision','discussion','vote','guess'];
+const DISCUSSION_MS=120000;
 function send(r){
  for(const p of r.players){
   if(!p.socketId)continue;
@@ -38,13 +39,31 @@ function send(r){
  }
 }
 function beginVote(r){
- if(r.phase!=='question')return;
+ if(!['question','decision','discussion'].includes(r.phase))return;
  clearTimeout(r.timer);r.timer=undefined;r.phase='vote';r.deadline=null;send(r);
 }
+function finishQuestions(r){
+ if(r.phase!=='question'||r.index!==r.questions.length-1)return;
+ clearTimeout(r.timer);r.timer=undefined;r.phase='decision';r.deadline=null;send(r);
+}
 function advance(r){
- clearTimeout(r.timer);
- if(++r.index>=r.questions.length){beginVote(r);return;}
- r.deadline=Date.now()+r.seconds*1000;send(r);
+ if(r.phase!=='question')return;
+ clearTimeout(r.timer);r.timer=undefined;
+ if(r.index>=r.questions.length-1){finishQuestions(r);return;}
+ r.index++;
+ r.deadline=Date.now()+r.seconds*1000;
+ // Earlier questions are advanced by the host as before; after the final
+ // question, stop at the decision screen rather than starting a vote.
+ if(r.index===r.questions.length-1){
+  r.timer=setTimeout(()=>finishQuestions(r),r.seconds*1000);
+ }
+ send(r);
+}
+function beginDiscussion(r){
+ if(r.phase!=='decision')return;
+ clearTimeout(r.timer);r.phase='discussion';r.deadline=Date.now()+DISCUSSION_MS;
+ r.timer=setTimeout(()=>{if(r.phase==='discussion')beginVote(r);},DISCUSSION_MS);
+ send(r);
 }
 function reveal(r){
  if(r.phase!=='guess')return;
@@ -147,7 +166,7 @@ io.on('connection',s=>{
  });
  s.on('cancelRound',cb=>{
   if(typeof cb!=='function')return;
-  if(!current()||r.host!==player.id||!['question','vote','guess','result'].includes(r.phase))return cb('هالخيار لصاحب الغرفة أثناء الجولة أو بعد النتيجة');
+  if(!current()||r.host!==player.id||![...activePhases,'result'].includes(r.phase))return cb('هالخيار لصاحب الغرفة أثناء الجولة أو بعد النتيجة');
   if(limited('cancel:'+player.id,12))return cb('محاولات كثيرة، حاول بعد دقيقة');
   resetRound(r);cb(null);send(r);
  });
@@ -176,9 +195,15 @@ io.on('connection',s=>{
  });
  s.on('startVote',cb=>{
   if(typeof cb!=='function')return;
-  if(!current()||r.host!==player.id||r.phase!=='question')return cb('هالخيار لصاحب الغرفة أثناء الأسئلة');
+  if(!current()||r.host!==player.id||!['question','decision','discussion'].includes(r.phase))return cb('هالخيار لصاحب الغرفة');
   if(limited('startVote:'+player.id,12))return cb('محاولات كثيرة، حاول بعد دقيقة');
   cb(null);beginVote(r);
+ });
+ s.on('extendDiscussion',cb=>{
+  if(typeof cb!=='function')return;
+  if(!current()||r.host!==player.id||r.phase!=='decision')return cb('هالخيار لصاحب الغرفة بعد انتهاء الأسئلة');
+  if(limited('extendDiscussion:'+player.id,12))return cb('محاولات كثيرة، حاول بعد دقيقة');
+  cb(null);beginDiscussion(r);
  });
  s.on('vote',id=>{
   if(!current()||r.phase!=='vote'||r.votes[player.id]||id===player.id||!r.players.some(p=>p.id===id))return;
