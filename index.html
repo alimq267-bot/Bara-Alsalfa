@@ -1862,7 +1862,7 @@ main.in-room.tv-mode{max-width:1200px;width:96%}
  </header>
  <div id="connectionStatus" class="connection-bar" role="status" aria-live="polite" hidden></div>
  <div id="app"></div>
- <section id="musicPanel" hidden style="max-width:340px;margin:12px auto;text-align:center"><div id="musicFrame"></div></section>
+ 
 </main>
 <dialog id="sheet" aria-labelledby="sheetTitle">
  <div class="sheet-inner">
@@ -1916,21 +1916,24 @@ let state,
   resumeAttempt = 0,
   joinPending = false;
 let configDraft = null;
-const gameTracks={lobby:['UDVtMYqUAyw',20],vote:['o_Ay_iDRAbc',50],voteReveal:['JuSsvM8B4Jc',32]};
-let musicKey='',musicState=null;
-function syncGameMusic(t, retry=false){
+const gameTracks={lobby:['lobby',20],vote:['voting',50],voteReveal:['reveal',32]};
+let musicKey='', musicAudio=null, musicState=null;
+function syncGameMusic(t){
  musicState=t;
- const panel=document.getElementById('musicPanel'), frame=document.getElementById('musicFrame');
  const track=(t?t.host:!invitedCode)?gameTracks[t?.phase||'lobby']:null;
  const key=track?track[0]:'';
- panel.hidden=!track;
- if(key===musicKey&&!retry)return;
- musicKey=key;frame.replaceChildren();
- if(!key)return;
- const player=document.createElement('iframe');player.title='موسيقى اللعبة';player.width='320';player.height='200';player.style.cssText='max-width:100%;border:0;border-radius:8px';player.allow='autoplay; encrypted-media; fullscreen';player.referrerPolicy='strict-origin-when-cross-origin';player.src='https://www.youtube.com/embed/'+track[0]+'?autoplay=1&playsinline=1&start='+track[1]+'&rel=0';frame.appendChild(player);
+ if(key===musicKey){if(musicAudio?.paused)musicAudio.play().catch(()=>{});return;}
+ const old=musicAudio; musicAudio=null; musicKey=key;
+ if(old){old.pause();old.removeAttribute('src');old.load();}
+ if(!track)return;
+ const audio=new Audio('/audio/'+key+'.mp3');musicAudio=audio;audio.preload='auto';audio.loop=true;
+ audio.addEventListener('loadedmetadata',()=>{if(musicAudio===audio)audio.currentTime=track[1];},{once:true});
+ audio.currentTime=track[1];audio.play().catch(()=>{});
+ audio.addEventListener('timeupdate',()=>{if(audio.currentTime<track[1]-0.5)audio.currentTime=track[1];});
 }
-// Retry on the first normal game interaction, without a separate music button.
-document.addEventListener('click',()=>{if(musicKey)syncGameMusic(musicState,true);},{once:true,capture:true});
+function retryMusic(){if(musicAudio?.paused)musicAudio.play().catch(()=>{});}
+document.addEventListener('click',retryMusic,true);
+document.addEventListener('keydown',retryMusic,true);
 function voteStatus(t){const voted=new Set(t.votedIds||[]);return `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:8px 0" aria-label="حالة التصويت">${t.players.map(p=>`<span style="border:1px solid ${voted.has(p.id)?'#43e67f':'#555'};border-radius:10px;padding:4px 8px;font-size:13px;overflow-wrap:anywhere"><bdi>${esc(p.name)}</bdi> · <span style="color:${voted.has(p.id)?'#43e67f':'#aaa'}">${voted.has(p.id)?'✓ صوّت':'ما صوّت'}</span></span>`).join('')}</div>`;}
 
 const invitedCode = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
