@@ -1714,51 +1714,6 @@ main.in-room.tv-mode{max-width:1200px;width:96%}
 .tv-mode h2.turn-prompt{font-size:clamp(30px,5vw,70px)}
 .tv-mode .guessgrid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .tv-mode .guess-option{font-size:clamp(18px,2.5vw,32px)}
-
-/* V18: height-aware desktop / TV round layout. Mobile keeps its original flow. */
-.round-primary,.round-extras{display:contents}
-.round-more{display:none}
-@media (min-width: 700px) and (orientation: landscape) {
- main.in-room{width:96%;max-width:1200px;padding:8px 12px;box-sizing:border-box}
- main.in-room.playing .hero{max-width:130px;margin:0 auto}
- main.in-room.playing .hero h1{font-size:30px;line-height:1.1;margin:0}
- .round-primary{display:flow-root;width:100%;max-width:1000px;margin:0 auto}
- .round-primary section{margin:5px 0;padding:8px 14px}
- .round-primary .table{width:min(100%, 650px, 56vh);max-width:none;margin:12px auto 8px;aspect-ratio:1.05}
- .round-primary .seat .nm{font-size:clamp(10px,1.5vh,15px)}
- .round-primary .table.dense .seat .nm{font-size:clamp(9px,1.25vh,13px)}
- .round-primary .tablebrand{font-size:clamp(12px,2vh,20px)}
- .round-primary h2.turn-prompt{font-size:clamp(22px,4vh,42px);margin:3px 0}
- .round-primary #timer{font-size:clamp(24px,4vh,44px);line-height:1.1}
- .round-primary .secretcard{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}
- .round-primary .secretcard .secret{font-size:24px;margin:0}
- .round-primary .secretcard button{width:auto;margin:0;padding:5px 12px}
- .round-primary section>button,.round-primary .discussion-actions button{padding:7px 12px;margin:3px 0}
- .round-primary .question-progress{margin:0}
- .round-primary .tv-banner{padding:2px;font-size:14px}
- .round-primary .guessgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
- .round-primary .guess-option{font-size:clamp(17px,2.6vh,28px);padding:8px;min-height:0}
- .round-primary #vrLight{max-height:100%}
- .round-primary #vr>div:nth-of-type(2){height:clamp(160px,42vh,340px)!important}
- .round-more{display:block;width:auto;margin:4px auto;padding:5px 16px;font-size:14px;background:#102626;color:var(--ink);border:1px solid #355451}
- .round-extras{display:none;max-width:1000px;margin:auto}
- .round-extras.expanded{display:block}
- .in-room:not(.playing) .table{max-width:min(520px,55vh)}
- .in-room:not(.playing) .invite img{width:clamp(96px,20vh,180px)}
-}
-
-/* V19: in-page choices avoid macOS native RTL popup positioning. */
-.safe-select{position:relative;display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box}
-.safe-select>select[hidden],.safe-select-list[hidden]{display:none!important}
-.safe-select .safe-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;max-width:100%;min-width:0;margin:6px 0;padding:13px 14px;text-align:right;background:#081211;color:var(--ink);border:1px solid #355451;border-radius:14px;box-shadow:none;font:inherit}
-.safe-select-trigger bdi,.safe-select-option bdi{min-width:0;overflow-wrap:anywhere;white-space:normal}
-.safe-select-trigger .safe-chevron{flex:none;font-size:15px;color:#9fd9d3}
-.safe-select-trigger[aria-expanded="true"]{border-color:#39d3c5}
-.safe-select-list{display:grid;gap:3px;max-height:min(42vh,320px);overflow-y:auto;overscroll-behavior:contain;padding:5px;background:#081211;border:1px solid #355451;border-radius:12px;box-sizing:border-box;scrollbar-color:#355451 #081211}
-.safe-select .safe-select-option{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;margin:0;padding:9px 12px;text-align:right;background:#102020;color:var(--ink);border:1px solid transparent;border-radius:8px;box-shadow:none;font:inherit;line-height:1.4}
-.safe-select .safe-select-option[aria-checked="true"]{background:#193c38;border-color:#39b9b4;color:#fff5d9}
-.safe-select-trigger:focus-visible,.safe-select-option:focus-visible{outline:2px solid #ffb748;outline-offset:-2px}
-.safe-select-option .safe-check{flex:none;color:#69ded0}
 </style>
 <main>
  <header class="hero">
@@ -1907,6 +1862,7 @@ main.in-room.tv-mode{max-width:1200px;width:96%}
  </header>
  <div id="connectionStatus" class="connection-bar" role="status" aria-live="polite" hidden></div>
  <div id="app"></div>
+ <section id="musicPanel" hidden style="max-width:340px;margin:12px auto;text-align:center"><div id="musicFrame"></div></section>
 </main>
 <dialog id="sheet" aria-labelledby="sheetTitle">
  <div class="sheet-inner">
@@ -1960,6 +1916,23 @@ let state,
   resumeAttempt = 0,
   joinPending = false;
 let configDraft = null;
+const gameTracks={lobby:['UDVtMYqUAyw',20],vote:['o_Ay_iDRAbc',50],voteReveal:['JuSsvM8B4Jc',32]};
+let musicKey='',musicState=null;
+function syncGameMusic(t, retry=false){
+ musicState=t;
+ const panel=document.getElementById('musicPanel'), frame=document.getElementById('musicFrame');
+ const track=(t?t.host:!invitedCode)?gameTracks[t?.phase||'lobby']:null;
+ const key=track?track[0]:'';
+ panel.hidden=!track;
+ if(key===musicKey&&!retry)return;
+ musicKey=key;frame.replaceChildren();
+ if(!key)return;
+ const player=document.createElement('iframe');player.title='موسيقى اللعبة';player.width='320';player.height='200';player.style.cssText='max-width:100%;border:0;border-radius:8px';player.allow='autoplay; encrypted-media; fullscreen';player.referrerPolicy='strict-origin-when-cross-origin';player.src='https://www.youtube.com/embed/'+track[0]+'?autoplay=1&playsinline=1&start='+track[1]+'&rel=0';frame.appendChild(player);
+}
+// Retry on the first normal game interaction, without a separate music button.
+document.addEventListener('click',()=>{if(musicKey)syncGameMusic(musicState,true);},{once:true,capture:true});
+function voteStatus(t){const voted=new Set(t.votedIds||[]);return `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:8px 0" aria-label="حالة التصويت">${t.players.map(p=>`<span style="border:1px solid ${voted.has(p.id)?'#43e67f':'#555'};border-radius:10px;padding:4px 8px;font-size:13px;overflow-wrap:anywhere"><bdi>${esc(p.name)}</bdi> · <span style="color:${voted.has(p.id)?'#43e67f':'#aaa'}">${voted.has(p.id)?'✓ صوّت':'ما صوّت'}</span></span>`).join('')}</div>`;}
+
 const invitedCode = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
 try {
   session = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
@@ -1993,6 +1966,7 @@ function usable() {
 function showHome(message = "", code = "") {
   ready = s?.connected;
   state = null;
+  syncGameMusic(null);
   pendingResume = false;
   resumeAttempt++;
   configDraft = null;
@@ -2061,6 +2035,7 @@ s?.on("connect", () => {
   recover();
 });
 s?.on("disconnect", (reason) => {
+  if(state){syncGameMusic({host:false});}
   pendingResume = false;
   resumeAttempt++;
   ready = false;
@@ -2181,62 +2156,6 @@ function syncHostMode(){
  for(const id of ['nameLabel','name','pickLabel','avatars'])byId(id).hidden=tv;
  byId('name').required=!tv;
 }
-
-/* Keep the existing selects as the single source of truth for all game settings. */
-function useSafeSelects(){
- const touchApple=navigator.maxTouchPoints>0&&(/iPad|iPhone|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.platform||''));
- return !touchApple&&(navigator.maxTouchPoints===0||window.matchMedia('(pointer:fine)').matches);
-}
-function closeSafeSelect(w,focus=false){
- if(!w)return;
- const trigger=w.querySelector('.safe-select-trigger'),list=w.querySelector('.safe-select-list');
- list.hidden=true;trigger.setAttribute('aria-expanded','false');
- if(focus)trigger.focus({preventScroll:true});
-}
-function enhanceSafeSelects(root){
- if(!useSafeSelects())return;
- root.querySelectorAll('select').forEach(select=>{
-  if(select.closest('.safe-select'))return;
-  const label=select.previousElementSibling?.tagName==='LABEL'?select.previousElementSibling.textContent:'اختيار';
-  const w=document.createElement('div');w.className='safe-select';
-  select.before(w);w.append(select);select.hidden=true;
-  const trigger=document.createElement('button');trigger.type='button';trigger.className='safe-select-trigger';
-  trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls',select.id+'-choices');
-  const value=document.createElement('bdi');value.dir='auto';const arrow=document.createElement('span');arrow.className='safe-chevron';arrow.textContent='⌄';arrow.setAttribute('aria-hidden','true');trigger.append(value,arrow);
-  const list=document.createElement('div');list.className='safe-select-list';list.id=select.id+'-choices';list.hidden=true;list.setAttribute('role','group');list.setAttribute('aria-label',label);
-  w.append(trigger,list);
-  const buttons=[];
-  function sync(){
-   const option=select.options[select.selectedIndex];value.textContent=option?.textContent||'';
-   trigger.setAttribute('aria-label',label+': '+value.textContent);
-   buttons.forEach((b,i)=>{const selected=i===select.selectedIndex;b.setAttribute('aria-checked',String(selected));b.querySelector('.safe-check').textContent=selected?'✓':''});
-  }
-  Array.from(select.options).forEach((option,i)=>{
-   const b=document.createElement('button');b.type='button';b.className='safe-select-option';b.setAttribute('role','radio');b.disabled=option.disabled;
-   const name=document.createElement('bdi');name.dir='auto';name.textContent=option.textContent;
-   const check=document.createElement('span');check.className='safe-check';check.setAttribute('aria-hidden','true');b.append(name,check);list.append(b);buttons.push(b);
-   b.addEventListener('click',()=>{select.selectedIndex=i;sync();closeSafeSelect(w,true);select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));});
-  });
-  function open(){
-   document.querySelectorAll('.safe-select').forEach(other=>{if(other!==w)closeSafeSelect(other)});
-   list.hidden=false;trigger.setAttribute('aria-expanded','true');
-   const b=buttons[select.selectedIndex]||buttons[0];
-   if(b){b.focus({preventScroll:true});list.scrollTop=Math.max(0,b.offsetTop-list.offsetTop-list.clientHeight/2);}
-   list.scrollIntoView({block:'nearest',inline:'nearest'});
-  }
-  trigger.addEventListener('click',()=>{if(list.hidden)open();else closeSafeSelect(w,true)});
-  trigger.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open();}});
-  w.addEventListener('keydown',e=>{
-   if(e.key==='Escape'&&!list.hidden){e.preventDefault();e.stopPropagation();closeSafeSelect(w,true);return;}
-   if(list.hidden||!['ArrowDown','ArrowUp','Home','End'].includes(e.key)||e.target===trigger)return;
-   e.preventDefault();const i=buttons.indexOf(document.activeElement),n=e.key==='Home'?0:e.key==='End'?buttons.length-1:Math.max(0,Math.min(buttons.length-1,i+(e.key==='ArrowDown'?1:-1)));buttons[n]?.focus();
-  });
-  w.addEventListener('focusout',e=>{if(e.relatedTarget&&!w.contains(e.relatedTarget))closeSafeSelect(w)});
-  select.addEventListener('change',sync);sync();
- });
-}
-document.addEventListener('click',e=>document.querySelectorAll('.safe-select').forEach(w=>{if(!w.contains(e.target))closeSafeSelect(w)}));
-
 function openSheet(type, silent = false) {
   if (state || pendingResume) return;
   if (!silent) fx("tap");
@@ -2266,7 +2185,6 @@ function openSheet(type, silent = false) {
     byId("error").textContent = "";
   }
   if (!sheet.open) sheet.showModal();
-  enhanceSafeSelects(sheet);
   sheet.scrollTop = 0;
 }
 function choose(i) {
@@ -2743,6 +2661,7 @@ function bot(id, dx = 0, dy = 0) {
 }
 
 initHome();
+syncGameMusic(null);
 const sayings = [
   "أنا مالي شغل!",
   "أنا أعرف السالفة!",
@@ -2848,26 +2767,6 @@ function fitTurnPrompt() {
 }
 window.addEventListener("resize", fitTurnPrompt);
 document.fonts?.addEventListener("loadingdone", fitTurnPrompt);
-
-const wideRound = window.matchMedia('(min-width: 700px) and (orientation: landscape)');
-let roundFitFrame=0;
-function fitRound(){
- cancelAnimationFrame(roundFitFrame);
- const el=app.querySelector('.round-primary'); if(!el)return;
- el.style.zoom='';
- if(!wideRound.matches)return;
- roundFitFrame=requestAnimationFrame(()=>{
-  if(!el.isConnected)return;
-  const more=app.querySelector('.round-more');
-  const available=window.innerHeight-el.getBoundingClientRect().top-(more?more.offsetHeight+12:8)-12;
-  const natural=el.getBoundingClientRect().height;
-  if(natural>available&&available>0)el.style.zoom=String(Math.max(.45,Math.min(1,available/natural)));
- });
-}
-function toggleRoundExtras(btn){const extras=app.querySelector('.round-extras');if(!extras)return;const open=extras.classList.toggle('expanded');btn.setAttribute('aria-expanded',String(open));btn.textContent=open?'إخفاء النقاط وخيارات الغرفة':'النقاط وخيارات الغرفة';if(open)extras.scrollIntoView({block:'nearest'});else window.scrollTo(0,0);}
-window.addEventListener('resize',fitRound);
-document.fonts?.addEventListener('loadingdone',fitRound);
-
 let wordHidden = false;
 function toggleSecretWord() {
   if (!state || state.tv || state.out || !state.word || state.phase === "result") return;
@@ -3062,6 +2961,7 @@ s?.on("state", (t) => {
   const changedPhase = state?.phase !== t.phase;
   if (state?.roundId !== t.roundId || state?.code !== t.code || t.phase === "lobby") wordHidden = false;
   state = t;
+  syncGameMusic(t);
   document.querySelector("main").classList.toggle("tv-mode",!!t.tv);
   enterRoom();
   if (changedPhase) window.scrollTo(0, 0);
@@ -3089,17 +2989,13 @@ s?.on("state", (t) => {
       `<section>${questionProgress(t)}${table(t, '<h2>نقاش مفتوح</h2><div id="timer" class="free-timer">02:00</div><small class="free-label">الكل يسأل الكل</small>')}<p class="discussion-hint">اسألوا بعض بدون ترتيب. بعد انتهاء الوقت يبدأ التصويت تلقائياً.</p>${t.host ? '<button class="skip-vote" onclick="skipToVote()">الانتقال للتصويت الحين</button>' : ""}</section>`;
   }
   if (t.phase === "vote") {
-    h = secretCard(t) + `<section><h2> منو برا السالفة؟</h2><small>تم التصويت: ${t.voteCount || 0} من ${t.players.length}</small>${table(t, t.tv ? "ناطرين تصويت اللاعبين" : t.voted ? "تم التصويت ✓" : "اضغط على شخصية اللي تشك فيه", !t.tv && !t.voted)}</section>`;
+    h = secretCard(t) + `<section><h2> منو برا السالفة؟</h2><small>تم التصويت: ${t.voteCount || 0} من ${t.players.length}</small>${voteStatus(t)}${table(t, t.tv ? "ناطرين تصويت اللاعبين" : t.voted ? "تم التصويت ✓" : "اضغط على شخصية اللي تشك فيه", !t.tv && !t.voted)}</section>`;
   }
   if (t.phase === "guess" || t.phase === "result") h = (t.phase === "guess" ? secretCard(t) : "") + guessPanel(t);
   if (t.phase === "result") {
     h += `<section><h3>نتيجة التصويت</h3>${t.players.map((p) => `<div>${esc(p.name)}: ${t.result.counts[p.id] || 0}</div>`).join("")}</section>`;
   }
-  if(t.phase === "voteReveal"){app.innerHTML='<div class="round-primary">'+voteRevealPanel(t)+'</div>';fitRound();animateVoteReveal(t);return;}
-  const compactRound = ["question","decision","discussion","vote","guess"].includes(t.phase);
-  const primary = h;
-  const extrasOpen = !changedPhase && !!app.querySelector(".round-extras.expanded");
-  if(compactRound) h = "";
+  if(t.phase === "voteReveal"){app.innerHTML=voteRevealPanel(t);animateVoteReveal(t);return;}
   h += roomTools(t);
   h += `<section><h3>اللاعبين والنقاط</h3>${[...t.players]
     .sort((a, b) => b.score - a.score)
@@ -3110,16 +3006,13 @@ s?.on("state", (t) => {
     .join("")}</section>`;
   if (["lobby", "result"].includes(t.phase)) h += t.host ? settings(t) : "<p>ناطرين صاحب الغرفة...</p>";
   h += '<button class="leave-btn" onclick="leaveRoom()">خروج من الغرفة</button>';
-  const banner = t.tv ? '<div class="tv-banner">📺 شاشة اللعبة · هوست فقط</div>' : "";
-  app.innerHTML = compactRound ? `<div class="round-primary">${banner}${primary}</div><button class="round-more" type="button" aria-expanded="${extrasOpen}" onclick="toggleRoundExtras(this)">${extrasOpen?'إخفاء النقاط وخيارات الغرفة':'النقاط وخيارات الغرفة'}</button><div class="round-extras ${extrasOpen?'expanded':''}">${h}</div>` : banner+h;
+  app.innerHTML = (t.tv ? '<div class="tv-banner">📺 شاشة اللعبة · هوست فقط</div>' : "") + h;
   restoreSettings();
-  enhanceSafeSelects(app);
   const renameInput = document.getElementById("renameName");
   if (renameInput && renameDraft !== undefined && t.players.find((p) => p.id === t.me)?.name === oldName)
     renameInput.value = renameDraft;
   tick();
   if (t.phase === "question") fitTurnPrompt();
-  fitRound();
 });
 function tick() {
   const e = document.querySelector("#timer");

@@ -1,6 +1,6 @@
 const express=require('express'),app=express(),server=require('http').createServer(app),io=require('socket.io')(server,{maxHttpBufferSize:8192,allowRequest:(req,done)=>{const origin=req.headers.origin;try{done(null,!origin||new URL(origin).host===req.headers.host)}catch{done(null,false)}}}),QR=require('qrcode');const crypto=require('crypto');
 app.disable('x-powered-by');
-app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});if(process.env.RENDER)res.set('Strict-Transport-Security','max-age=31536000');next()});
+app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'strict-origin-when-cross-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});if(process.env.RENDER)res.set('Strict-Transport-Security','max-age=31536000');next()});
 const limits=new Map();
 function limited(key,max,window=60000){const now=Date.now();let x=limits.get(key);if(!x||x.until<=now){if(limits.size>=20000)return true;x={n:0,until:now+window};limits.set(key,x)}return ++x.n>max}
 setInterval(()=>{for(const [k,v] of limits)if(v.until<=Date.now())limits.delete(k)},60000).unref();
@@ -32,6 +32,7 @@ function send(r){
    out:!!r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],
    deadline:r.deadline,revealAt:r.revealAt,serverNow:Date.now(),index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
    voteCount:Object.keys(r.votes||{}).length,
+   votedIds:r.phase==='vote'?Object.keys(r.votes||{}):[],
    // Everyone can follow the guesses. Keep correctness and points private until reveal.
    result:r.phase==='guess'
     ?{...r.result,guesses:r.result.guesses.map(({id,name,choice})=>({id,name,choice}))}
