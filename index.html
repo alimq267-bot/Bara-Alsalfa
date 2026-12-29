@@ -1917,21 +1917,33 @@ let state,
   joinPending = false;
 let configDraft = null;
 const gameTracks={lobby:['lobby',20],vote:['voting',50],voteReveal:['reveal',32]};
-let musicKey='', musicAudio=null, musicState=null;
+let musicKey='', musicAudio=null, musicState=null, musicStart=0, musicReady=false, musicPending=false;
+function retryMusic(){
+ const audio=musicAudio;
+ if(!audio||!musicReady||musicPending||!audio.paused)return;
+ musicPending=true;
+ Promise.resolve(audio.play()).catch(()=>{}).finally(()=>{if(musicAudio===audio)musicPending=false;});
+}
 function syncGameMusic(t){
  musicState=t;
  const track=(t?t.host:!invitedCode)?gameTracks[t?.phase||'lobby']:null;
- const key=track?track[0]:'';
- if(key===musicKey){if(musicAudio?.paused)musicAudio.play().catch(()=>{});return;}
- const old=musicAudio; musicAudio=null; musicKey=key;
+ const key=track?JSON.stringify([track[0],t?.code||'',t?.roundId||'',t?.revealAt||'']):'';
+ if(key===musicKey){retryMusic();return;}
+ const old=musicAudio; musicAudio=null; musicKey=key; musicReady=false; musicPending=false;
  if(old){old.pause();old.removeAttribute('src');old.load();}
  if(!track)return;
- const audio=new Audio('/audio/'+key+'.mp3');musicAudio=audio;audio.preload='auto';audio.loop=true;
- audio.addEventListener('loadedmetadata',()=>{if(musicAudio===audio)audio.currentTime=track[1];},{once:true});
- audio.currentTime=track[1];audio.play().catch(()=>{});
- audio.addEventListener('timeupdate',()=>{if(audio.currentTime<track[1]-0.5)audio.currentTime=track[1];});
+ const audio=new Audio();musicAudio=audio;musicStart=track[1];audio.preload='auto';audio.loop=false;
+ function prepare(){
+  if(musicAudio!==audio||musicReady)return;
+  try{audio.currentTime=musicStart;}catch(e){return;}
+  musicReady=true;retryMusic();
+ }
+ audio.addEventListener('loadedmetadata',prepare);
+ audio.addEventListener('canplay',()=>{if(musicAudio===audio){prepare();retryMusic();}});
+ audio.addEventListener('ended',()=>{if(musicAudio===audio){audio.currentTime=musicStart;retryMusic();}});
+ audio.src='/audio/'+track[0]+'.mp3';audio.load();
+ if(audio.readyState>=1)prepare();
 }
-function retryMusic(){if(musicAudio?.paused)musicAudio.play().catch(()=>{});}
 document.addEventListener('click',retryMusic,true);
 document.addEventListener('keydown',retryMusic,true);
 function voteStatus(t){const voted=new Set(t.votedIds||[]);return `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:8px 0" aria-label="حالة التصويت">${t.players.map(p=>`<span style="border:1px solid ${voted.has(p.id)?'#43e67f':'#555'};border-radius:10px;padding:4px 8px;font-size:13px;overflow-wrap:anywhere"><bdi>${esc(p.name)}</bdi> · <span style="color:${voted.has(p.id)?'#43e67f':'#aaa'}">${voted.has(p.id)?'✓ صوّت':'ما صوّت'}</span></span>`).join('')}</div>`;}
