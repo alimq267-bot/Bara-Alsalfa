@@ -32,8 +32,11 @@ function send(r){
    out:!!r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],
    deadline:r.deadline,index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
    voteCount:Object.keys(r.votes||{}).length,
-   result:r.result?{...r.result,guesses:r.phase==='result'?r.result.guesses:undefined}:null,
-   guessOptions:r.phase==='guess'&&r.out.includes(p.id)?r.guessOptions:undefined,
+   // Everyone can follow the guesses. Keep correctness and points private until reveal.
+   result:r.phase==='guess'
+    ?{...r.result,guesses:r.result.guesses.map(({id,name,choice})=>({id,name,choice}))}
+    :r.result||null,
+   guessOptions:r.phase==='guess'||r.phase==='result'?r.guessOptions:undefined,
    guessed:!!r.guessed?.includes(p.id),categories:Object.keys(words)
   });
  }
