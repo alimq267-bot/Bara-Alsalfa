@@ -22,13 +22,13 @@ const newToken=()=>crypto.randomBytes(32).toString('hex');
 const activePhases=['question','decision','discussion','vote','guess'];
 const DISCUSSION_MS=120000;
 function send(r){
- for(const p of r.players){
+ for(const p of [...r.players,...(r.controller?[r.controller]:[])]){
   if(!p.socketId)continue;
   io.to(p.socketId).emit('state',{
-   code:r.code,host:p.id===r.host,
+   code:r.code,host:p.id===r.host,tv:!!p.tv, tvRoom:!!r.controller,
    players:r.players.map(x=>({id:x.id,name:x.name,avatar:x.avatar,score:x.score,online:!!x.socketId})),
    me:p.id,phase:r.phase,category:r.hard&&r.out?.includes(p.id)&&r.phase!=='result'?'سرية':r.category,
-   word:r.phase==='result'||(r.phase!=='lobby'&&!r.out?.includes(p.id))?r.word:null,
+   word:r.phase==='result'||(!p.tv&&r.phase!=='lobby'&&!r.out?.includes(p.id))?r.word:null,
    out:!!r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],
    deadline:r.deadline,index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
    voteCount:Object.keys(r.votes||{}).length,
@@ -93,8 +93,12 @@ function finish(r){
 }
 function removePlayer(r,p){
  clearTimeout(p.disconnectTimer);
+ if(p===r.controller){
+  for(const x of r.players){clearTimeout(x.disconnectTimer);if(x.socketId)io.to(x.socketId).emit('roomClosed');}
+  clearTimeout(r.timer);rooms.delete(r.code);r.controller=null;r.players=[];return;
+ }
  r.players=r.players.filter(x=>x!==p);
- if(!r.players.length){clearTimeout(r.timer);rooms.delete(r.code);return;}
+ if(!r.players.length&&!r.controller){clearTimeout(r.timer);rooms.delete(r.code);return;}
  if(r.host===p.id)r.host=(r.players.find(x=>x.socketId)||r.players[0]).id;
  if(activePhases.includes(r.phase)&&(r.players.length<3||!r.players.some(x=>r.out.includes(x.id)))){
   resetRound(r);
@@ -112,7 +116,7 @@ function removePlayer(r,p){
 io.on('connection',s=>{
  let r,player;
  const addr=ip(s.request);
- const current=()=>!!(r&&player&&player.socketId===s.id&&r.players.includes(player));
+ const current=()=>!!(r&&player&&player.socketId===s.id&&(r.players.includes(player)||r.controller===player));
  if(limited('connect:'+addr,100)){s.disconnect(true);return;}
  s.use(([event],next)=>{
   if(limited('event:'+s.id,180))return next(new Error('Too many requests'));
@@ -124,6 +128,8 @@ io.on('connection',s=>{
   if(limited('join:'+addr,30))return cb('محاولات كثيرة، حاول بعد دقيقة');
   if(!payload||typeof payload!=='object'||Array.isArray(payload))return cb('طلب غير صالح');
   let {name,code,avatar,create}=payload;
+  const tv=payload.tv===true&&create===true;
+  if(tv)name="TV Host";
   if(typeof name!=='string'||(code!==undefined&&typeof code!=='string'))return cb('طلب غير صالح');
   name=cleanName(name);
   if(!name)return cb('اكتب اسمك');
@@ -141,14 +147,14 @@ io.on('connection',s=>{
    if(!r||r.phase!=='lobby'||r.players.length>=20){r=null;return cb('الغرفة غير متاحة');}
   }
   player={id:crypto.randomBytes(16).toString('hex'),socketId:s.id,token:newToken(),name,avatar:Array.from({length:12},(_,i)=>'bot'+i).includes(avatar)?avatar:'bot0',score:0};
-  r.players.push(player);if(!r.host)r.host=player.id;
+  if(tv){player.tv=true;r.controller=player;}else r.players.push(player);if(!r.host)r.host=player.id;
   cb(null,{code:r.code,token:player.token});send(r);
  });
  s.on('resume',(payload,cb)=>{
   if(typeof cb!=='function')return;
   if(limited('resume:'+addr,60))return cb('محاولات كثيرة، حاول بعد دقيقة',{retry:true});
   if(!payload||typeof payload.code!=='string'||typeof payload.token!=='string'||! /^[A-Z0-9]{3,12}$/.test(payload.code)||! /^[a-f0-9]{64}$/.test(payload.token))return cb('انتهت جلسة اللعب',{expired:true});
-  const room=rooms.get(payload.code),p=room?.players.find(x=>x.token===payload.token);
+  const room=rooms.get(payload.code),p=room&&[...room.players,...(room.controller?[room.controller]:[])].find(x=>x.token===payload.token);
   if(!p)return cb('انتهت جلسة اللعب، ادخل الغرفة مرة ثانية',{expired:true});
   if(current()&&player!==p)return cb('أنت داخل غرفة ثانية',{expired:true});
   const previousSocket=p.socketId;
@@ -162,7 +168,7 @@ io.on('connection',s=>{
  });
  s.on('rename',(value,cb)=>{
   if(typeof cb!=='function')return;
-  if(!current()||!['lobby','result'].includes(r.phase))return cb('تقدر تغير اسمك قبل بداية الجولة فقط');
+  if(!current()||player.tv||!['lobby','result'].includes(r.phase))return cb('تقدر تغير اسمك قبل بداية الجولة فقط');
   if(limited('rename:'+player.id,20))return cb('محاولات كثيرة، حاول بعد دقيقة');
   const name=cleanName(value);if(!name)return cb('اكتب اسم صحيح');
   player.name=name;cb(null);send(r);
@@ -209,7 +215,7 @@ io.on('connection',s=>{
   cb(null);beginDiscussion(r);
  });
  s.on('vote',id=>{
-  if(!current()||r.phase!=='vote'||r.votes[player.id]||id===player.id||!r.players.some(p=>p.id===id))return;
+  if(!current()||player.tv||r.phase!=='vote'||r.votes[player.id]||id===player.id||!r.players.some(p=>p.id===id))return;
   r.votes[player.id]=id;
   if(r.players.every(p=>r.votes[p.id]))finish(r);else send(r);
  });
@@ -229,7 +235,7 @@ io.on('connection',s=>{
   if(!current())return;
   const room=r,p=player;p.socketId=null;
   clearTimeout(p.disconnectTimer);
-  p.disconnectTimer=setTimeout(()=>{if(!p.socketId&&room.players.includes(p))removePlayer(room,p)},RECONNECT_MS);
+  p.disconnectTimer=setTimeout(()=>{if(!p.socketId&&(room.players.includes(p)||room.controller===p))removePlayer(room,p)},RECONNECT_MS);
   p.disconnectTimer?.unref?.();send(room);
  });
 });

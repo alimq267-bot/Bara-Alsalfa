@@ -1704,6 +1704,16 @@ body:has(dialog[open]) {
     font-size: 10px;
   }
 }
+
+#entry [hidden]{display:none!important}
+.tv-banner{text-align:center;color:#ffd54a;font-weight:bold;padding:8px}
+main.in-room.tv-mode{max-width:1200px;width:96%}
+.tv-mode .invite img{width:clamp(150px,24vw,290px);height:auto}
+.tv-mode .invite b{font-size:clamp(30px,5vw,65px)}
+.tv-mode .table{max-width:850px;margin-inline:auto}
+.tv-mode h2.turn-prompt{font-size:clamp(30px,5vw,70px)}
+.tv-mode .guessgrid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.tv-mode .guess-option{font-size:clamp(18px,2.5vw,32px)}
 </style>
 <main>
  <header class="hero">
@@ -1857,7 +1867,7 @@ body:has(dialog[open]) {
  <div class="sheet-inner">
   <div class="sheet-top"><h2 id="sheetTitle"></h2><button class="close-sheet" type="button" onclick="closeSheet()" aria-label="سكّر"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 4L20 20M20 4L4 20" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></div>
   <form id="entry" autocomplete="off" hidden>
-   <label for="name">اسمك</label>
+   <div id="modeWrap"><label for="hostMode">طريقة اللعب</label><select id="hostMode" onchange="syncHostMode()"><option value="player">هوست ولاعب</option><option value="tv">📺 هوست فقط (TV Mode)</option></select></div><label id="nameLabel" for="name">اسمك</label>
    <input id="name" placeholder="اكتب اسمك" maxlength="24" autocomplete="nickname" required>
    <span id="pickLabel">اختار شخصيتك</span>
    <div class="avatars" id="avatars" role="group" aria-labelledby="pickLabel"></div>
@@ -2120,11 +2130,18 @@ sheet.addEventListener("close", () => {
   if (sheetType === "join") joinCode = byId("code").value;
   sheetType = "";
 });
+function syncHostMode(){
+ const creating=sheetType==='create', tv=creating&&byId('hostMode').value==='tv';
+ byId('modeWrap').hidden=!creating;
+ for(const id of ['nameLabel','name','pickLabel','avatars'])byId(id).hidden=tv;
+ byId('name').required=!tv;
+}
 function openSheet(type, silent = false) {
   if (state || pendingResume) return;
   if (!silent) fx("tap");
   const joining = type === "join";
   sheetType = type;
+  syncHostMode();
   entry.hidden = !(type === "create" || joining);
   byId("guide").hidden = type !== "guide";
   byId("prefs").hidden = type !== "prefs";
@@ -2179,7 +2196,7 @@ function initHome(code = invitedCode) {
 }
 entry.onsubmit = (e) => {
   e.preventDefault();
-  if (!byId("name").value.trim()) {
+  if (!(sheetType === "create" && byId("hostMode").value === "tv") && !byId("name").value.trim()) {
     byId("error").textContent = "اكتب اسمك";
     byId("name").focus();
     return;
@@ -2681,7 +2698,7 @@ function join(existing) {
   byId("entrySubmit").disabled = true;
   s.timeout(9000).emit(
     "join",
-    { avatar, name: document.querySelector("#name").value, code, create: !existing },
+    { avatar, name: document.querySelector("#name").value, code, create: !existing, tv: !existing && byId("hostMode").value === "tv" },
     (timeout, e, info) => {
       joinPending = false;
       byId("entrySubmit").disabled = false;
@@ -2730,6 +2747,7 @@ function fitTurnPrompt() {
 window.addEventListener("resize", fitTurnPrompt);
 document.fonts?.addEventListener("loadingdone", fitTurnPrompt);
 function secretCard(t) {
+  if(t.tv)return "";
   return `<section class="secretcard"><small>الفئة: ${esc(t.category)}</small><p class="secret">${t.out ? "أنت برا السالفة" : esc(t.word)}</p></section>`;
 }
 function leaveRoom() {
@@ -2804,6 +2822,8 @@ function cancelRound() {
   });
 }
 function roomTools(t) {
+  if(t.tv && t.phase === "lobby")return "";
+  if(t.tv && t.phase === "result")return '<section><button class="cancel-round" onclick="cancelRound()">الرجوع للوبي</button></section>';
   if (["lobby", "result"].includes(t.phase)) {
     const me = t.players.find((p) => p.id === t.me);
     return `<section class="room-tools"><label for="renameName">تعديل اسمي</label><div class="rename-row"><input id="renameName" maxlength="24" autocomplete="off" value="${esc(me?.name || "")}" placeholder="اسمك اليديد"><button class="alt" onclick="renamePlayer()">حفظ</button></div><p id="renameStatus" class="room-status" role="status"></p>${t.host && t.phase === "result" ? '<button class="cancel-round" onclick="cancelRound()">الرجوع للوبي</button>' : ""}</section>`;
@@ -2887,6 +2907,7 @@ function table(t, center, vote = false) {
     })
     .join("")}</div>`;
 }
+s?.on("roomClosed",()=>{saveSession(null);showHome("صاحب الشاشة سكّر الغرفة");});
 s?.on("notice", (msg) => alert(msg));
 s?.on("state", (t) => {
   rememberSettings();
@@ -2894,12 +2915,13 @@ s?.on("state", (t) => {
     renameDraft = document.getElementById("renameName")?.value;
   const changedPhase = state?.phase !== t.phase;
   state = t;
+  document.querySelector("main").classList.toggle("tv-mode",!!t.tv);
   enterRoom();
   if (changedPhase) window.scrollTo(0, 0);
   ready = true;
   connection("");
   document.querySelector("main").classList.toggle("playing", t.phase !== "lobby");
-  let h = "";
+  let h = t.tv ? '<p class="tv-banner">📺 شاشة اللعبة · هوست فقط</p>' : "";
   if (t.phase === "lobby") {
     let url = location.origin + "/?room=" + t.code;
     h = `<section><div class="invite"><img src="/qr?url=${encodeURIComponent(url)}" alt="رمز دعوة الغرفة"><div><small>كود الغرفة</small><b dir="ltr">${esc(t.code)}</b><button onclick="copyInvite('${url}')">نسخ رابط الدعوة</button></div></div><p class="who">اللاعبين ${t.players.length} من 20 · المتصلين ${t.players.filter((p) => p.online !== false).length}</p>${table(t, "ناطرين الربع ")}</section>`;
@@ -2920,7 +2942,7 @@ s?.on("state", (t) => {
       `<section>${questionProgress(t)}${table(t, '<h2>نقاش مفتوح</h2><div id="timer" class="free-timer">02:00</div><small class="free-label">الكل يسأل الكل</small>')}<p class="discussion-hint">اسألوا بعض بدون ترتيب. بعد انتهاء الوقت يبدأ التصويت تلقائياً.</p>${t.host ? '<button class="skip-vote" onclick="skipToVote()">الانتقال للتصويت الحين</button>' : ""}</section>`;
   }
   if (t.phase === "vote") {
-    h = `<section><h2> منو برا السالفة؟</h2><small>تم التصويت: ${t.voteCount || 0} من ${t.players.length}</small>${table(t, t.voted ? "تم التصويت ✓" : "اضغط على شخصية اللي تشك فيه", !t.voted)}</section>`;
+    h = `<section><h2> منو برا السالفة؟</h2><small>تم التصويت: ${t.voteCount || 0} من ${t.players.length}</small>${table(t, t.tv ? "ناطرين تصويت اللاعبين" : t.voted ? "تم التصويت ✓" : "اضغط على شخصية اللي تشك فيه", !t.tv && !t.voted)}</section>`;
   }
   if (t.phase === "guess" || t.phase === "result") h = guessPanel(t);
   if (t.phase === "result") {
@@ -2936,7 +2958,7 @@ s?.on("state", (t) => {
     .join("")}</section>`;
   if (["lobby", "result"].includes(t.phase)) h += t.host ? settings(t) : "<p>ناطرين صاحب الغرفة...</p>";
   h += '<button class="leave-btn" onclick="leaveRoom()">خروج من الغرفة</button>';
-  app.innerHTML = h;
+  app.innerHTML = (t.tv ? '<div class="tv-banner">📺 شاشة اللعبة · هوست فقط</div>' : "") + h;
   restoreSettings();
   const renameInput = document.getElementById("renameName");
   if (renameInput && renameDraft !== undefined && t.players.find((p) => p.id === t.me)?.name === oldName)
