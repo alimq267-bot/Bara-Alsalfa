@@ -1714,8 +1714,15 @@ main.in-room.tv-mode{max-width:1200px;width:96%}
 .tv-mode h2.turn-prompt{font-size:clamp(30px,5vw,70px)}
 .tv-mode .guessgrid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .tv-mode .guess-option{font-size:clamp(18px,2.5vw,32px)}
+
+.room-audio-btn{display:none}
+main.in-room > .room-audio-btn{display:flex;position:fixed;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));z-index:100;width:44px;height:44px;align-items:center;justify-content:center;padding:8px;border:1px solid #36cfc555;border-radius:50%;background:#080d0e;color:var(--mint);box-shadow:none}
+.room-audio-btn svg{width:26px;height:26px;stroke-width:5.5}
 </style>
 <main>
+ <button class="corner audio-btn room-audio-btn" aria-label="الصوت" aria-pressed="true" onclick="switchSound()">
+      <svg viewBox="0 0 84 70" aria-hidden="true"><path d="M8 20H20L38 6Q46 0 46 11V59Q46 69 38 64L20 49H8Q1 49 1 41V28Q1 20 8 20Z"/><path class="waves" d="M60 19Q72 35 60 51M72 8Q94 35 72 62"/><path class="muteX" d="M59 24L81 46M81 24L59 46"/></svg>
+    </button>
  <header class="hero">
   <div class="investigation">
    <div class="stagewrap">
@@ -1879,7 +1886,7 @@ main.in-room.tv-mode{max-width:1200px;width:96%}
    <button id="entrySubmit" type="submit"></button>
   </form>
   <div id="prefs" hidden>
-   <label class="pref">المؤثرات الصوتية<input id="prefSound" type="checkbox" role="switch"></label>
+   <label class="pref">الأغاني والمؤثرات الصوتية<input id="prefSound" type="checkbox" role="switch"></label>
    <label class="pref">حركات الشخصيات<input id="prefMotion" type="checkbox" role="switch"></label>
    <small>جرّب تطق على اللمبة أو على أي شخصية.</small>
    <button class="done" onclick="closeSheet()">تم</button>
@@ -1920,13 +1927,13 @@ const gameTracks={lobby:['lobby',20],vote:['voting',50],voteReveal:['reveal',32]
 let musicKey='', musicAudio=null, musicState=null, musicStart=0, musicReady=false, musicPending=false;
 function retryMusic(){
  const audio=musicAudio;
- if(!audio||!musicReady||musicPending||!audio.paused)return;
+ if(!prefs.sound||!audio||!musicReady||musicPending||!audio.paused)return;
  musicPending=true;
  Promise.resolve(audio.play()).catch(()=>{}).finally(()=>{if(musicAudio===audio)musicPending=false;});
 }
 function syncGameMusic(t){
  musicState=t;
- const track=(t?t.host:!invitedCode)?gameTracks[t?.phase||'lobby']:null;
+ const track=(prefs.sound&&(t?t.host:!invitedCode))?gameTracks[t?.phase||'lobby']:null;
  const key=track?JSON.stringify([track[0],t?.code||'',t?.roundId||'',t?.revealAt||'']):'';
  if(key===musicKey){retryMusic();return;}
  const old=musicAudio; musicAudio=null; musicKey=key; musicReady=false; musicPending=false;
@@ -2086,7 +2093,7 @@ try {
   if (typeof p?.sound === "boolean") prefs.sound = p.sound;
 } catch {}
 function paintPrefs() {
-  document.querySelector(".audio-btn").setAttribute("aria-pressed", String(prefs.sound));
+  document.querySelectorAll(".audio-btn").forEach(btn=>{btn.setAttribute("aria-pressed", String(prefs.sound));btn.setAttribute("aria-label",prefs.sound?"كتم الصوت":"تشغيل الصوت");});
   document.body.classList.toggle("no-motion", !prefs.motion);
   byId("prefMotion").checked = prefs.motion;
   byId("prefSound").checked = prefs.sound;
@@ -2098,6 +2105,8 @@ paintPrefs();
 function switchSound() {
   prefs.sound = !prefs.sound;
   paintPrefs();
+  syncGameMusic(musicState);
+  if (!prefs.sound && ac) ac.suspend().catch(()=>{});
   if (prefs.sound) fx("tap");
 }
 byId("prefSound").onchange = switchSound;
