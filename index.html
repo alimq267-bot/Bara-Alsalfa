@@ -2746,9 +2746,17 @@ function fitTurnPrompt() {
 }
 window.addEventListener("resize", fitTurnPrompt);
 document.fonts?.addEventListener("loadingdone", fitTurnPrompt);
+let wordHidden = false;
+function toggleSecretWord() {
+  if (!state || state.tv || state.out || !state.word || state.phase === "result") return;
+  wordHidden = !wordHidden;
+  const word = document.getElementById("privateWord"), btn = document.getElementById("toggleWord");
+  if(word) word.textContent = wordHidden ? "••••••" : state.word;
+  if(btn) { btn.textContent = wordHidden ? "إظهار الكلمة" : "إخفاء الكلمة"; btn.setAttribute("aria-expanded", String(!wordHidden)); }
+}
 function secretCard(t) {
   if(t.tv)return "";
-  return `<section class="secretcard"><small>الفئة: ${esc(t.category)}</small><p class="secret">${t.out ? "أنت برا السالفة" : esc(t.word)}</p></section>`;
+  return `<section class="secretcard"><small>الفئة: ${esc(t.category)}</small><p class="secret" id="privateWord">${t.out ? "أنت برا السالفة" : wordHidden ? "••••••" : esc(t.word)}</p>${!t.out && t.word ? `<button type="button" class="alt" id="toggleWord" aria-expanded="${!wordHidden}" onclick="toggleSecretWord()">${wordHidden ? "إظهار الكلمة" : "إخفاء الكلمة"}</button>` : ""}</section>`;
 }
 function leaveRoom() {
   if (!usable() || !state || !confirm("متأكد تبي تطلع من الغرفة؟")) return;
@@ -2769,7 +2777,7 @@ function rememberSettings() {
       seconds: document.querySelector("#seconds").value,
       cycles: document.querySelector("#cycles").value,
       out: document.querySelector("#outs").value,
-      hard: document.querySelector("#hard").checked,
+      hard: false,
     };
 }
 function restoreSettings() {
@@ -2783,7 +2791,7 @@ function restoreSettings() {
     const el = document.getElementById(id);
     if (Array.from(el.options).some((o) => o.value === configDraft[key])) el.value = configDraft[key];
   }
-  document.getElementById("hard").checked = configDraft.hard;
+
 }
 function renamePlayer() {
   const input = document.getElementById("renameName"),
@@ -2844,11 +2852,11 @@ function start() {
     seconds: document.querySelector("#seconds").value,
     cycles: document.querySelector("#cycles").value,
     out: document.querySelector("#outs").value,
-    hard: document.querySelector("#hard").checked,
+    hard: false,
   });
 }
 function canGuess(t) {
-  return t?.phase === "guess" && t.out && !t.guessed;
+  return t?.phase === "guess" && t.out && !t.guessed && t.deadline > Date.now();
 }
 function submitGuess(i) {
   if (usable() && canGuess(state) && state.guessOptions?.[i]) {
@@ -2877,17 +2885,18 @@ function guessPanel(t) {
       : `<div class="${cls}">${label}</div>`;
   }).join("");
   const summary = revealed ? guesses.map((g) =>
-    `<div class="guessresult"><span><bdi>${esc(g.name)}</bdi> اختار <bdi>${esc(g.choice)}</bdi></span>
+    `<div class="guessresult"><span><bdi>${esc(g.name)}</bdi> ${g.choice == null ? "ما اختار قبل انتهاء الوقت" : `اختار <bdi>${esc(g.choice)}</bdi>`}</span>
       <b class="${g.correct ? "correct" : "wrong"}">${g.correct ? "✓ صح، نقطتين" : "✗ غلط، ٠ نقاط"}</b></div>`
   ).join("") || "<p>انتهى الوقت بدون تخمين</p>" : "";
   return `<section class="guess-panel">
     <h2>برا السالفة · ${heading}</h2>
     <p class="guess-status" role="status">${status}</p>
+    ${revealed ? "" : '<div id="timer" class="free-timer" role="timer" aria-label="وقت التخمين">01:00</div>'}
     <div class="guessgrid" role="group" aria-label="خيارات التخمين" aria-live="polite">${options}</div>
     ${summary}</section>`;
 }
 function settings(t) {
-  return `<section><label>الفئة</label><select id="cat"><option>عشوائي</option>${t.categories.map((c) => `<option>${esc(c)}</option>`).join("")}</select><label>وقت السؤال</label><select id="seconds"><option>15</option><option selected>30</option><option>60</option></select><label>عدد الأسئلة بالمجموع</label><select id="cycles"><option selected>10</option><option>15</option><option>20</option><option>25</option><option>30</option></select><label>عدد اللي برا السالفة</label><select id="outs"><option>1</option><option>2</option></select><label><input type="checkbox" id="hard"> الوضع الصعب</label><button onclick="start()">ابدأ الجولة</button></section>`;
+  return `<section><label>الفئة</label><select id="cat"><option>عشوائي</option>${t.categories.map((c) => `<option>${esc(c)}</option>`).join("")}</select><label>وقت السؤال</label><select id="seconds"><option>15</option><option selected>30</option><option>60</option></select><label>عدد الأسئلة بالمجموع</label><select id="cycles"><option selected>10</option><option>15</option><option>20</option><option>25</option><option>30</option></select><label>عدد اللي برا السالفة</label><select id="outs"><option>1</option><option>2</option></select><button onclick="start()">ابدأ الجولة</button></section>`;
 }
 function table(t, center, vote = false) {
   let n = t.players.length;
@@ -2914,6 +2923,7 @@ s?.on("state", (t) => {
   const oldName = state?.players.find((p) => p.id === state.me)?.name,
     renameDraft = document.getElementById("renameName")?.value;
   const changedPhase = state?.phase !== t.phase;
+  if (state?.roundId !== t.roundId || state?.code !== t.code || t.phase === "lobby") wordHidden = false;
   state = t;
   document.querySelector("main").classList.toggle("tv-mode",!!t.tv);
   enterRoom();
@@ -2942,9 +2952,9 @@ s?.on("state", (t) => {
       `<section>${questionProgress(t)}${table(t, '<h2>نقاش مفتوح</h2><div id="timer" class="free-timer">02:00</div><small class="free-label">الكل يسأل الكل</small>')}<p class="discussion-hint">اسألوا بعض بدون ترتيب. بعد انتهاء الوقت يبدأ التصويت تلقائياً.</p>${t.host ? '<button class="skip-vote" onclick="skipToVote()">الانتقال للتصويت الحين</button>' : ""}</section>`;
   }
   if (t.phase === "vote") {
-    h = `<section><h2> منو برا السالفة؟</h2><small>تم التصويت: ${t.voteCount || 0} من ${t.players.length}</small>${table(t, t.tv ? "ناطرين تصويت اللاعبين" : t.voted ? "تم التصويت ✓" : "اضغط على شخصية اللي تشك فيه", !t.tv && !t.voted)}</section>`;
+    h = secretCard(t) + `<section><h2> منو برا السالفة؟</h2><small>تم التصويت: ${t.voteCount || 0} من ${t.players.length}</small>${table(t, t.tv ? "ناطرين تصويت اللاعبين" : t.voted ? "تم التصويت ✓" : "اضغط على شخصية اللي تشك فيه", !t.tv && !t.voted)}</section>`;
   }
-  if (t.phase === "guess" || t.phase === "result") h = guessPanel(t);
+  if (t.phase === "guess" || t.phase === "result") h = (t.phase === "guess" ? secretCard(t) : "") + guessPanel(t);
   if (t.phase === "result") {
     h += `<section><h3>نتيجة التصويت</h3>${t.players.map((p) => `<div>${esc(p.name)}: ${t.result.counts[p.id] || 0}</div>`).join("")}</section>`;
   }
@@ -2970,8 +2980,9 @@ function tick() {
   const e = document.querySelector("#timer");
   if (!e || !state?.deadline) return;
   const left = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
-  if (state.phase === "discussion") {
+  if (state.phase === "discussion" || state.phase === "guess") {
     e.textContent = String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(left % 60).padStart(2, "0");
+    if (state.phase === "guess" && !left) document.querySelectorAll(".guessgrid button").forEach(b => b.disabled = true);
   } else e.textContent = left ? left + " ث" : "انتهى الوقت";
 }
 setInterval(tick, 200);

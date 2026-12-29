@@ -27,7 +27,7 @@ function send(r){
   io.to(p.socketId).emit('state',{
    code:r.code,host:p.id===r.host,tv:!!p.tv, tvRoom:!!r.controller,
    players:r.players.map(x=>({id:x.id,name:x.name,avatar:x.avatar,score:x.score,online:!!x.socketId})),
-   me:p.id,phase:r.phase,category:r.hard&&r.out?.includes(p.id)&&r.phase!=='result'?'سرية':r.category,
+   me:p.id,roundId:r.roundId,phase:r.phase,category:r.category,
    word:r.phase==='result'||(!p.tv&&r.phase!=='lobby'&&!r.out?.includes(p.id))?r.word:null,
    out:!!r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],
    deadline:r.deadline,index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
@@ -72,7 +72,8 @@ function reveal(r){
  if(r.phase!=='guess')return;
  clearTimeout(r.timer);r.timer=undefined;
  for(const g of r.result.guesses){const p=r.players.find(p=>p.id===g.id);if(p)p.score+=g.points;}
- r.phase='result';
+ for(const p of r.players.filter(p=>r.out.includes(p.id)&&!r.guessed.includes(p.id)))r.result.guesses.push({id:p.id,name:p.name,choice:null,correct:false,points:0});
+ r.deadline=null;r.phase='result';
 }
 function finish(r){
  if(r.phase!=='vote')return;
@@ -89,7 +90,8 @@ function finish(r){
   if(r.out.includes(p.id)&&!top.includes(p.id))p.score+=2;
  }
  r.result={outs:r.players.filter(p=>r.out.includes(p.id)).map(p=>p.name),counts,top,guesses:[]};
- r.timer=setTimeout(()=>{reveal(r);send(r)},30000);send(r);
+ r.deadline=Date.now()+60000;
+ r.timer=setTimeout(()=>{reveal(r);send(r)},60000);send(r);
 }
 function removePlayer(r,p){
  clearTimeout(p.disconnectTimer);
@@ -184,7 +186,7 @@ io.on('connection',s=>{
   if(r.players.length<3){s.emit('notice','لازم 3 لاعبين على الأقل');return;}
   if(!o||typeof o!=='object'||Array.isArray(o)||limited('start:'+player.id,12))return;
   r.category=typeof o.category==='string'&&Object.hasOwn(words,o.category)?o.category:pick(Object.keys(words));
-  r.word=pick(words[r.category].split('،'));r.hard=!!o.hard;
+  r.word=pick(words[r.category].split('،'));r.hard=false;r.roundId=crypto.randomUUID();
   const seconds=Number(typeof o.seconds==='string'||typeof o.seconds==='number'?o.seconds:0);
   r.seconds=[15,30,60].includes(seconds)?seconds:30;
   const ids=r.players.map(p=>p.id),pool=[...ids];r.out=[];
@@ -220,7 +222,7 @@ io.on('connection',s=>{
   if(r.players.every(p=>r.votes[p.id]))finish(r);else send(r);
  });
  s.on('guess',g=>{
-  if(!current()||r.phase!=='guess'||!r.out.includes(player.id)||r.guessed.includes(player.id)||!r.guessOptions.includes(g))return;
+  if(!current()||r.phase!=='guess'||!r.out.includes(player.id)||r.guessed.includes(player.id)||!r.guessOptions.includes(g)||Date.now()>=r.deadline)return;
   r.guessed.push(player.id);const correct=g===r.word;
   r.result.guesses.push({id:player.id,name:player.name,choice:g,correct,points:correct?2:0});
   if(r.players.filter(p=>r.out.includes(p.id)).every(p=>r.guessed.includes(p.id)))reveal(r);
