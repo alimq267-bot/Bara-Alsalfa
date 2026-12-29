@@ -1714,6 +1714,38 @@ main.in-room.tv-mode{max-width:1200px;width:96%}
 .tv-mode h2.turn-prompt{font-size:clamp(30px,5vw,70px)}
 .tv-mode .guessgrid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .tv-mode .guess-option{font-size:clamp(18px,2.5vw,32px)}
+
+/* V18: height-aware desktop / TV round layout. Mobile keeps its original flow. */
+.round-primary,.round-extras{display:contents}
+.round-more{display:none}
+@media (min-width: 700px) and (orientation: landscape) {
+ main.in-room{width:96%;max-width:1200px;padding:8px 12px;box-sizing:border-box}
+ main.in-room.playing .hero{max-width:130px;margin:0 auto}
+ main.in-room.playing .hero h1{font-size:30px;line-height:1.1;margin:0}
+ .round-primary{display:flow-root;width:100%;max-width:1000px;margin:0 auto}
+ .round-primary section{margin:5px 0;padding:8px 14px}
+ .round-primary .table{width:min(100%, 650px, 56vh);max-width:none;margin:12px auto 8px;aspect-ratio:1.05}
+ .round-primary .seat .nm{font-size:clamp(10px,1.5vh,15px)}
+ .round-primary .table.dense .seat .nm{font-size:clamp(9px,1.25vh,13px)}
+ .round-primary .tablebrand{font-size:clamp(12px,2vh,20px)}
+ .round-primary h2.turn-prompt{font-size:clamp(22px,4vh,42px);margin:3px 0}
+ .round-primary #timer{font-size:clamp(24px,4vh,44px);line-height:1.1}
+ .round-primary .secretcard{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}
+ .round-primary .secretcard .secret{font-size:24px;margin:0}
+ .round-primary .secretcard button{width:auto;margin:0;padding:5px 12px}
+ .round-primary section>button,.round-primary .discussion-actions button{padding:7px 12px;margin:3px 0}
+ .round-primary .question-progress{margin:0}
+ .round-primary .tv-banner{padding:2px;font-size:14px}
+ .round-primary .guessgrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ .round-primary .guess-option{font-size:clamp(17px,2.6vh,28px);padding:8px;min-height:0}
+ .round-primary #vrLight{max-height:100%}
+ .round-primary #vr>div:nth-of-type(2){height:clamp(160px,42vh,340px)!important}
+ .round-more{display:block;width:auto;margin:4px auto;padding:5px 16px;font-size:14px;background:#102626;color:var(--ink);border:1px solid #355451}
+ .round-extras{display:none;max-width:1000px;margin:auto}
+ .round-extras.expanded{display:block}
+ .in-room:not(.playing) .table{max-width:min(520px,55vh)}
+ .in-room:not(.playing) .invite img{width:clamp(96px,20vh,180px)}
+}
 </style>
 <main>
  <header class="hero">
@@ -2746,6 +2778,26 @@ function fitTurnPrompt() {
 }
 window.addEventListener("resize", fitTurnPrompt);
 document.fonts?.addEventListener("loadingdone", fitTurnPrompt);
+
+const wideRound = window.matchMedia('(min-width: 700px) and (orientation: landscape)');
+let roundFitFrame=0;
+function fitRound(){
+ cancelAnimationFrame(roundFitFrame);
+ const el=app.querySelector('.round-primary'); if(!el)return;
+ el.style.zoom='';
+ if(!wideRound.matches)return;
+ roundFitFrame=requestAnimationFrame(()=>{
+  if(!el.isConnected)return;
+  const more=app.querySelector('.round-more');
+  const available=window.innerHeight-el.getBoundingClientRect().top-(more?more.offsetHeight+12:8)-12;
+  const natural=el.getBoundingClientRect().height;
+  if(natural>available&&available>0)el.style.zoom=String(Math.max(.45,Math.min(1,available/natural)));
+ });
+}
+function toggleRoundExtras(btn){const extras=app.querySelector('.round-extras');if(!extras)return;const open=extras.classList.toggle('expanded');btn.setAttribute('aria-expanded',String(open));btn.textContent=open?'إخفاء النقاط وخيارات الغرفة':'النقاط وخيارات الغرفة';if(open)extras.scrollIntoView({block:'nearest'});else window.scrollTo(0,0);}
+window.addEventListener('resize',fitRound);
+document.fonts?.addEventListener('loadingdone',fitRound);
+
 let wordHidden = false;
 function toggleSecretWord() {
   if (!state || state.tv || state.out || !state.word || state.phase === "result") return;
@@ -2973,7 +3025,11 @@ s?.on("state", (t) => {
   if (t.phase === "result") {
     h += `<section><h3>نتيجة التصويت</h3>${t.players.map((p) => `<div>${esc(p.name)}: ${t.result.counts[p.id] || 0}</div>`).join("")}</section>`;
   }
-  if(t.phase === "voteReveal"){app.innerHTML=voteRevealPanel(t);animateVoteReveal(t);return;}
+  if(t.phase === "voteReveal"){app.innerHTML='<div class="round-primary">'+voteRevealPanel(t)+'</div>';fitRound();animateVoteReveal(t);return;}
+  const compactRound = ["question","decision","discussion","vote","guess"].includes(t.phase);
+  const primary = h;
+  const extrasOpen = !changedPhase && !!app.querySelector(".round-extras.expanded");
+  if(compactRound) h = "";
   h += roomTools(t);
   h += `<section><h3>اللاعبين والنقاط</h3>${[...t.players]
     .sort((a, b) => b.score - a.score)
@@ -2984,13 +3040,15 @@ s?.on("state", (t) => {
     .join("")}</section>`;
   if (["lobby", "result"].includes(t.phase)) h += t.host ? settings(t) : "<p>ناطرين صاحب الغرفة...</p>";
   h += '<button class="leave-btn" onclick="leaveRoom()">خروج من الغرفة</button>';
-  app.innerHTML = (t.tv ? '<div class="tv-banner">📺 شاشة اللعبة · هوست فقط</div>' : "") + h;
+  const banner = t.tv ? '<div class="tv-banner">📺 شاشة اللعبة · هوست فقط</div>' : "";
+  app.innerHTML = compactRound ? `<div class="round-primary">${banner}${primary}</div><button class="round-more" type="button" aria-expanded="${extrasOpen}" onclick="toggleRoundExtras(this)">${extrasOpen?'إخفاء النقاط وخيارات الغرفة':'النقاط وخيارات الغرفة'}</button><div class="round-extras ${extrasOpen?'expanded':''}">${h}</div>` : banner+h;
   restoreSettings();
   const renameInput = document.getElementById("renameName");
   if (renameInput && renameDraft !== undefined && t.players.find((p) => p.id === t.me)?.name === oldName)
     renameInput.value = renameDraft;
   tick();
   if (t.phase === "question") fitTurnPrompt();
+  fitRound();
 });
 function tick() {
   const e = document.querySelector("#timer");
