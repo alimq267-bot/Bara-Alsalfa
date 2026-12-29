@@ -13,13 +13,13 @@ function resetRound(r){
  if(r.phase!=='result'&&r.scoreBeforeRound){
   for(const p of r.players){if(r.scoreBeforeRound.has(p.id))p.score=r.scoreBeforeRound.get(p.id);}
  }
- for(const key of ['timer','category','word','hard','seconds','questions','pairs','deadline','index','result','guessOptions','scoreBeforeRound'])delete r[key];
+ for(const key of ['timer','category','word','hard','seconds','questions','pairs','deadline','index','result','guessOptions','scoreBeforeRound','revealAt'])delete r[key];
  r.out=[];r.votes=Object.create(null);r.guessed=[];r.phase='lobby';
 }
 // Room sessions survive temporary network interruptions. Tokens are never sent in room state.
 const RECONNECT_MS=10*60*1000;
 const newToken=()=>crypto.randomBytes(32).toString('hex');
-const activePhases=['question','decision','discussion','vote','guess'];
+const activePhases=['question','decision','discussion','vote','voteReveal','guess'];
 const DISCUSSION_MS=120000;
 function send(r){
  for(const p of [...r.players,...(r.controller?[r.controller]:[])]){
@@ -30,7 +30,7 @@ function send(r){
    me:p.id,roundId:r.roundId,phase:r.phase,category:r.category,
    word:r.phase==='result'||(!p.tv&&r.phase!=='lobby'&&!r.out?.includes(p.id))?r.word:null,
    out:!!r.out?.includes(p.id),question:r.questions?.[r.index],pair:r.pairs?.[r.index],
-   deadline:r.deadline,index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
+   deadline:r.deadline,revealAt:r.revealAt,serverNow:Date.now(),index:r.index,total:r.questions?.length,voted:!!r.votes?.[p.id],
    voteCount:Object.keys(r.votes||{}).length,
    // Everyone can follow the guesses. Keep correctness and points private until reveal.
    result:r.phase==='guess'
@@ -77,7 +77,7 @@ function reveal(r){
 }
 function finish(r){
  if(r.phase!=='vote')return;
- r.phase='guess';r.guessed=[];
+ r.phase='voteReveal';r.guessed=[];
  const pool=[...new Set(words[r.category].split('،'))].filter(w=>w!==r.word);
  r.guessOptions=[r.word];
  while(r.guessOptions.length<10&&pool.length)r.guessOptions.push(pool.splice(randomIndex(pool.length),1)[0]);
@@ -89,9 +89,9 @@ function finish(r){
   if(!r.out.includes(p.id)&&r.out.includes(r.votes[p.id]))p.score++;
   if(r.out.includes(p.id)&&!top.includes(p.id))p.score+=2;
  }
- r.result={outs:r.players.filter(p=>r.out.includes(p.id)).map(p=>p.name),counts,top,guesses:[]};
- r.deadline=Date.now()+60000;
- r.timer=setTimeout(()=>{reveal(r);send(r)},60000);send(r);
+ r.result={outs:r.players.filter(p=>r.out.includes(p.id)).map(p=>p.name),counts,top,outIds:r.players.filter(p=>r.out.includes(p.id)).map(p=>p.id),guesses:[]};
+ r.revealAt=Date.now();r.deadline=r.revealAt+15800;
+ r.timer=setTimeout(()=>{if(r.phase!=='voteReveal')return;r.phase='guess';r.deadline=Date.now()+60000;r.timer=setTimeout(()=>{reveal(r);send(r)},60000);send(r)},15800);send(r);
 }
 function removePlayer(r,p){
  clearTimeout(p.disconnectTimer);

@@ -2864,6 +2864,21 @@ function submitGuess(i) {
     s.emit("guess", state.guessOptions[i]);
   }
 }
+function voteRevealPanel(t){
+ const ps=t.players, top=t.result.top, outs=t.result.outIds||[], names=ids=>ids.map(id=>ps.find(p=>p.id===id)?.name).filter(Boolean).join('، ');
+ const win=outs.length>0&&outs.every(id=>top.includes(id));
+ return `<section id="vr" style="background:#000;text-align:center;overflow:hidden;padding:16px 8px;color:#fff5d9"><small style="color:#39b9b4">برا السالفة • لحظة الحقيقة</small><div style="min-height:105px;display:grid;align-content:center"><h2 id="vrHead" style="margin:0;font-size:clamp(23px,5vw,38px)">انتهى التصويت...</h2><b id="vrName" style="font-size:clamp(25px,6vw,44px);color:#ffb748;overflow-wrap:anywhere"></b></div><div style="position:relative;max-width:850px;margin:auto;height:clamp(210px,42vw,340px)"><svg id="vrLight" viewBox="0 0 400 240" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%"><defs><linearGradient id="vrGrad" x2="0" y2="1"><stop stop-color="#fff0b2" stop-opacity=".95"/><stop offset="1" stop-color="#d9ae48" stop-opacity=".25"/></linearGradient></defs><path id="vrBeam" fill="url(#vrGrad)"/><g id="vrLamp"><path d="M200 0V20" stroke="#266e6c" stroke-width="3"/><path d="M181 45Q200 5 219 45Z" fill="#092b2c" stroke="#39b9b4" stroke-width="2"/><ellipse cx="200" cy="45" rx="19" ry="5" fill="#fff0b2"/></g></svg><div id="vrPeople" style="position:absolute;inset:28% 0 0;display:flex;justify-content:center;align-items:end;gap:2%;direction:ltr">${ps.map((p,i)=>`<div data-vri="${i}" style="flex:1;min-width:0;max-width:110px;opacity:.025;display:grid;justify-items:center;gap:5px"><div style="width:100%;max-width:95px">${bot(p.avatar)}</div><bdi style="font-size:clamp(9px,2.5vw,17px);overflow-wrap:anywhere;max-width:100%">${esc(p.name)}</bdi></div>`).join('')}</div></div><div id="vrVerdict" style="min-height:85px;font-size:clamp(30px,7vw,55px);font-weight:900"></div></section>`;
+}
+let vrFrame=0;
+function animateVoteReveal(t){
+ cancelAnimationFrame(vrFrame);const root=document.getElementById('vr');if(!root)return;
+ const ps=t.players, top=t.result.top, outs=t.result.outIds||[], win=outs.length>0&&outs.every(id=>top.includes(id)), nodes=[...root.querySelectorAll('[data-vri]')], people=root.querySelector('#vrPeople'), light=root.querySelector('#vrLight'), beam=root.querySelector('#vrBeam'),lamp=root.querySelector('#vrLamp'),head=root.querySelector('#vrHead'),name=root.querySelector('#vrName'),verdict=root.querySelector('#vrVerdict');
+ const names=ids=>ids.map(id=>ps.find(p=>p.id===id)?.name).filter(Boolean).join('، '), idx=ids=>Math.max(0,ps.findIndex(p=>ids.includes(p.id))), start=performance.now()-Math.max(0,(t.serverNow||Date.now())-t.revealAt);let phase=-1;
+ function msg(k,h,n='',v=''){if(phase===k)return;phase=k;head.textContent=h;name.textContent=n;verdict.textContent=v;name.style.color=k===5?(win?'#43e67f':'#ff4545'):'#ffb748';verdict.style.color=name.style.color;head.animate([{opacity:0},{opacity:1}],{duration:250});}
+ function draw(i,b=1,ids=null){const rect=light.getBoundingClientRect(),xs=nodes.map(n=>{const r=n.getBoundingClientRect();return (r.left+r.width/2-rect.left)/Math.max(1,rect.width)*400}),lo=Math.floor(i),hi=Math.min(xs.length-1,lo+1),x=(xs[lo]||200)+((xs[hi]||200)-(xs[lo]||200))*(i-lo),w=Math.min(40,150/Math.max(1,ps.length)),a=Math.atan2(200-x,200)*180/Math.PI,r=a*Math.PI/180,tx=200-25*Math.sin(r),ty=20+25*Math.cos(r);lamp.setAttribute('transform',`rotate(${a} 200 20)`);beam.setAttribute('d',`M${tx-8} ${ty} L${x-w} 228 L${x+w} 228 L${tx+8} ${ty}Z`);beam.style.opacity=b;lamp.style.opacity=.2+.8*b;nodes.forEach((n,j)=>n.style.opacity=.025+.975*b*(ids?(ids.includes(ps[j].id)?1:0):Math.exp(-Math.pow((j-i)/.32,2))));}
+ function frame(now){if(!root.isConnected)return;const ms=now-start,n=Math.max(1,ps.length-1);if(ms<5400){let z=ms/450%(2*n),i=z<=n?z:2*n-z;draw(i,.88+.12*Math.sin(ms/100));msg(ms<800?0:1,ms<800?'انتهى التصويت...':'تتوقعون صدناه؟');}else if(ms<7900){draw(idx(top),1,top);msg(2,'اختياركم كان...',names(top));}else if(ms<10500){draw(idx(top),0);msg(3,'بس منو اللي كان برا السالفة؟');}else if(ms<12000){draw(idx(top),0);msg(4,'لحظة الحقيقة...');}else if(ms<13800){draw(idx(outs),1,outs);msg(6,'اللي برا السالفة هو...',names(outs));}else{draw(idx(outs),1,outs);msg(5,'اللي برا السالفة هو...',names(outs),win?'✓ صدتوه!':'✕ لعب عليكم!');}vrFrame=requestAnimationFrame(frame);}
+ vrFrame=requestAnimationFrame(frame);
+}
 function guessPanel(t) {
   const revealed = t.phase === "result", interactive = canGuess(t);
   const guesses = t.result.guesses || [];
@@ -2958,6 +2973,7 @@ s?.on("state", (t) => {
   if (t.phase === "result") {
     h += `<section><h3>نتيجة التصويت</h3>${t.players.map((p) => `<div>${esc(p.name)}: ${t.result.counts[p.id] || 0}</div>`).join("")}</section>`;
   }
+  if(t.phase === "voteReveal"){app.innerHTML=voteRevealPanel(t);animateVoteReveal(t);return;}
   h += roomTools(t);
   h += `<section><h3>اللاعبين والنقاط</h3>${[...t.players]
     .sort((a, b) => b.score - a.score)
